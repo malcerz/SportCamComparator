@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QPushButton, QGroupBox, QFrame, QRadioButton, QButtonGroup
 )
 from i18n import I18n
+from app_version import APP_VERSION
 
 FULL_HD = "2160p"
 UHD_4K = "dual4k"
@@ -175,6 +176,10 @@ class OptionsDialog(QDialog):
 
         # --- Button Box ---
         btn_box = QHBoxLayout()
+        self.lbl_version = QLabel(f"SportCamComparator v{APP_VERSION}")
+        self.lbl_version.setObjectName("app_version_label")
+        self.lbl_version.setStyleSheet("color: #666666; font-size: 11px;")
+        btn_box.addWidget(self.lbl_version)
         btn_box.addStretch()
 
         self.btn_ok = QPushButton(I18n.tr("btn_ok"))

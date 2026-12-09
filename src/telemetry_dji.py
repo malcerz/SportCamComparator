@@ -104,12 +104,14 @@ class DJITelemetry:
 
     def get_overlay_text(self, sec):
         sample = self.get_at(sec)
+        if not self.samples or (sample.iso is None and sample.exposure is None):
+            return 'Brak danych telemetrii'
         lines = [self.camera_name]
         if sample.dt is not None:
             lines.append(sample.dt.strftime('%Y-%m-%d  %H:%M:%S'))
         lines.append(f'TIME : {sec:.3f}s')
-        if sample.iso is not None:
-            lines.append(f'ISO  : {sample.iso}')
-        if sample.exposure is not None and sample.exposure > 0:
-            lines.append(f'EXP  : 1/{max(1, round(1 / sample.exposure))}')
+        iso_str = str(sample.iso) if sample.iso is not None else 'N/A'
+        lines.append(f'ISO  : {iso_str}')
+        exp_str = f'1/{max(1, round(1 / sample.exposure))}' if (sample.exposure is not None and sample.exposure > 0) else 'N/A'
+        lines.append(f'EXP  : {exp_str}')
         return '\n'.join(lines)

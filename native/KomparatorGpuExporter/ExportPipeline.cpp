@@ -41,7 +41,7 @@ std::string ExportPipeline::LookupTelemetryText(const TelemetryData& data, doubl
         }
     }
     text << std::fixed << std::setprecision(3) << "TIME : " << timeSec << "s\nISO  : ";
-    if (it->iso >= 0) text << it->iso; else text << "None";
+    if (it->iso >= 0) text << it->iso; else text << "N/A";
     text << "\nEXP  : ";
     if (it->exposure > 0) text << "1/" << (std::max)(1LL, std::llround(1.0/it->exposure)); else text << "N/A";
     return text.str();

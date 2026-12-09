@@ -1,11 +1,15 @@
 # SportCamComparator
 
-SportCamComparator plays, synchronizes, and compares two action-camera recordings. It supports side-by-side and top/bottom layouts, GPMF telemetry, audio synchronization, and exports with overlays.
+**Download:** [https://github.com/malcerz/SportCamComparator/releases/latest](https://github.com/malcerz/SportCamComparator/releases/latest)
+
+> **Release 1.1.0:** Insta360 Ace Pro support, improved ISO synchronization, AMD fixes, and compatibility with existing hardware backends.
+
+SportCamComparator plays, synchronizes, and compares two action-camera recordings. It supports side-by-side and top/bottom layouts, GoPro GPMF, DJI, and Insta360 Ace Pro telemetry, audio synchronization, and exports with overlays.
 
 ## Features
 
 - Two-video preview with synchronization and playback-speed controls.
-- GoPro and DJI telemetry in preview and exported video.
+- Native GoPro (GPMF), DJI (Osmo Action 4/5/6), and Insta360 Ace Pro (binary MP4/LRV trailer) telemetry in preview and exported video.
 - NVIDIA Modern/Legacy, AMD D3D11VA→AMF, and Intel QSV hardware export paths, with CPU export fallback.
 - D3D11 Zero-Copy export with P010, HLG/BT.2020, rotation, and BGRA overlay support.
 - Export preview and aspect-ratio/padding controls.

@@ -11,7 +11,7 @@
   <Identity
     Name="Malcerz.SportCamComparator"
     Publisher="CN=E2A524DB-9E81-4D08-A86B-40EA6B42DED4"
-    Version="1.0.0.0"
+    Version="1.1.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>

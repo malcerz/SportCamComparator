@@ -60,6 +60,7 @@ def _apply_hwaccel_from_argv():
 _REQUESTED_HWACCEL = _apply_hwaccel_from_argv()
 
 from i18n import I18n
+from app_version import APP_VERSION
 
 def _check_deps():
     """Show error dialog if ffmpeg or ffprobe are missing."""
@@ -348,8 +349,14 @@ class CustomTitleBar(QWidget):
 
         # Title / branding
         self.title_label = QLabel("Comparator")
-        self.title_label.setStyleSheet("font-weight: bold; font-size: 13px; color: #1a1a1a; margin-right: 6px;")
+        self.title_label.setStyleSheet("font-weight: bold; font-size: 13px; color: #1a1a1a; margin-right: 2px;")
+        self.title_label.setToolTip(f"SportCamComparator v{APP_VERSION}")
         layout.addWidget(self.title_label)
+
+        self.version_label = QLabel(f"v{APP_VERSION}")
+        self.version_label.setObjectName("title_version_label")
+        self.version_label.setStyleSheet("color: #666666; font-size: 11px; margin-right: 6px;")
+        layout.addWidget(self.version_label)
 
         # Controls layout
         self.controls_layout = QHBoxLayout()
@@ -698,6 +705,7 @@ class MainWindow(QMainWindow):
         self.preset_combo.currentIndexChanged.connect(self._refresh_nvidia_export_modes)
         self._nvidia_probe_queue = queue.Queue()
         self._nvidia_probe_generation = 0
+        self._last_dual4k_probe_signature = None
         self._nvidia_dual4k_supported = False
         self._nvidia_dual4k_reason = I18n.tr("resolution_unavailable_default")
         self._dual4k_support_by_padding = {False: False, True: False}
@@ -741,6 +749,7 @@ class MainWindow(QMainWindow):
         self._ffmpeg_log_path = None
         self._last_export_frame = 0
         self._last_export_fps = 0.0
+        self._export_notices = []
         self._export_stats_history = self._load_export_stats_history()
 
         # Audio starts muted – jawnie wołamy, bo setCurrentIndex(0) nie emituje sygnału
@@ -829,6 +838,10 @@ class MainWindow(QMainWindow):
         preset = ("speed", "balanced", "quality")[self.preset_combo.currentIndex()]
         hw = self.encoder_combo.currentText()
         backend_mode = self.backend_combo.currentIndex()
+        sig = (input_paths, layout, preset, hw, backend_mode)
+        if sig == getattr(self, "_last_dual4k_probe_signature", None):
+            return
+        self._last_dual4k_probe_signature = sig
         ffmpeg_exe = resolve_legacy_ffmpeg(hw)
         ffprobe_exe = resolve_legacy_ffprobe(hw)
         self.scale_combo.setToolTip("Sprawdzam dokładne wymiary Podwójnego 4K…")
@@ -844,7 +857,7 @@ class MainWindow(QMainWindow):
                 if hw == "NVIDIA" and modern_ok and backend_mode == 0:
                     dual_ok, dual_detail = nvidia_modern.probe_nvidia_dual4k(ffmpeg_exe, layout, preset, pad)
                 else:
-                    dual_ok, dual_detail = probe_encoder_size(encoder_name, *target, ffmpeg_exe)
+                    dual_ok, dual_detail = probe_encoder_size(encoder_name, *target, ffmpeg_exe, preset=preset)
                 if not dual_ok:
                     # Keep the full FFmpeg/encoder diagnostic in the log. The
                     # Options dialog is persistent UI, so don't put the whole
@@ -1150,7 +1163,7 @@ class MainWindow(QMainWindow):
         if widget is None or not hasattr(self, 'title_bar') or self.title_bar is None:
             return False
         tb = self.title_bar
-        if widget is tb or widget is getattr(tb, 'title_label', None):
+        if widget is tb or widget is getattr(tb, 'title_label', None) or widget is getattr(tb, 'version_label', None):
             return False
         cur = widget
         while cur is not None and cur is not tb:
@@ -1782,20 +1795,27 @@ class MainWindow(QMainWindow):
                        overlay_opacity=self.options_data.get("overlay_opacity", 1.0),
                        pad_to_4k=pad_to_16_9,
                        pad_to_16_9=pad_to_16_9)
+        self._export_notices = []
         providers, directory = (self.telemetry1, self.telemetry2), self._export_tmpdir
         def prepare():
             from export_prepare import prepare_export
             try:
                 result = prepare_export(options, providers, directory)
-                self._export_results.put((result, None))
+                self._export_results.put((result, options.get('_export_notices', []), None))
             except Exception as exc:
-                self._export_results.put((None, str(exc)))
+                self._export_results.put((None, [], str(exc)))
         threading.Thread(target=prepare, daemon=True).start()
 
     def _poll_export_preparation(self):
         if self._export_results.empty():
             return
-        result, error = self._export_results.get_nowait()
+        item = self._export_results.get_nowait()
+        if len(item) == 3:
+            result, notices, error = item
+        else:
+            result, error = item
+            notices = []
+        self._export_notices = list(notices or [])
         if error or self._cancel_requested:
             self._process_error = error or 'Cancelled during preparation'
             self._on_export_finished(1, QProcess.NormalExit)
@@ -2128,6 +2148,11 @@ class MainWindow(QMainWindow):
                     f"  • Upload telemetrii: {m.get('telemetry_texture_uploads', 0)} ({m.get('telemetry_uploaded_bytes', 0) // 1024} KB)",
                 ])
 
+            if getattr(self, "_export_notices", None):
+                lines.extend(["", "Informacje o konwersji kolorów / formatu:"])
+                for notice in self._export_notices:
+                    lines.append(f"  • {notice}")
+
             lines.extend([
                 "",
                 I18n.tr("export_summary_title"),
@@ -2154,6 +2179,8 @@ class MainWindow(QMainWindow):
 if __name__ == "__main__":
     _check_deps()
     app = QApplication(sys.argv)
+    app.setApplicationName("Comparator")
+    app.setApplicationVersion(APP_VERSION)
     window = MainWindow()
     window.resize(1400, 800)
     window.show()

@@ -172,8 +172,8 @@ def test_matrix_amd_d3d11_fail_legacy_pass(dummy_providers, tmp_path):
                     assert selected == 'AMD_AMF_LEGACY'
 
 
-def test_matrix_amd_all_fail_cpu_pass(dummy_providers, tmp_path):
-    """AMD all GPU FAIL + CPU PASS -> falls back to CPU libx265."""
+def test_matrix_amd_all_fail_blocks_silent_cpu_fallback(dummy_providers, tmp_path):
+    """AMD all GPU FAIL must block silent CPU fallback and raise RuntimeError."""
     options = {
         'hw': 'AMD AMF',
         'backend': 0,  # AUTO
@@ -190,11 +190,8 @@ def test_matrix_amd_all_fail_cpu_pass(dummy_providers, tmp_path):
         mock_sub.return_value = MagicMock(returncode=0, stdout='{"format":{"duration":"5.0"},"streams":[{"codec_type":"video"}]}')
         with patch.object(video_encoder, "probe_gpu_exporter", return_value=(False, "AMF fail", {"reason": "AMF_FAIL"})):
             with patch.object(video_encoder, "probe_legacy_encoder", side_effect=lambda enc, *a: enc == "libx265"):
-                backend_mode, exe, args, dur, selected = export_prepare.prepare_export(options, dummy_providers, str(tmp_path))
-                assert backend_mode == 'legacy'
-                idx = args.index('-c:v')
-                assert args[idx + 1] == 'libx265'
-                assert selected == 'CPU_X265'
+                with pytest.raises(RuntimeError, match="CPU"):
+                    export_prepare.prepare_export(options, dummy_providers, str(tmp_path))
 
 
 def test_matrix_intel_d3d11_pass(dummy_providers, tmp_path):
@@ -245,8 +242,8 @@ def test_matrix_intel_d3d11_fail_legacy_pass(dummy_providers, tmp_path):
                     assert selected == 'INTEL_QSV_LEGACY'
 
 
-def test_matrix_intel_all_fail_cpu_pass(dummy_providers, tmp_path):
-    """Intel all GPU FAIL + CPU PASS -> falls back to CPU libx265."""
+def test_matrix_intel_all_fail_blocks_silent_cpu_fallback(dummy_providers, tmp_path):
+    """Intel all GPU FAIL must block silent CPU fallback and raise RuntimeError."""
     options = {
         'hw': 'Intel QSV',
         'backend': 0,
@@ -263,11 +260,8 @@ def test_matrix_intel_all_fail_cpu_pass(dummy_providers, tmp_path):
         mock_sub.return_value = MagicMock(returncode=0, stdout='{"format":{"duration":"5.0"},"streams":[{"codec_type":"video"}]}')
         with patch.object(video_encoder, "probe_gpu_exporter", return_value=(False, "fail", {"reason": "FAIL"})):
             with patch.object(video_encoder, "probe_legacy_encoder", side_effect=lambda enc, *a: enc == "libx265"):
-                backend_mode, exe, args, dur, selected = export_prepare.prepare_export(options, dummy_providers, str(tmp_path))
-                assert backend_mode == 'legacy'
-                idx = args.index('-c:v')
-                assert args[idx + 1] == 'libx265'
-                assert selected == 'CPU_X265'
+                with pytest.raises(RuntimeError, match="CPU"):
+                    export_prepare.prepare_export(options, dummy_providers, str(tmp_path))
 
 
 def test_matrix_nvidia_d3d11_pass(dummy_providers, tmp_path):
@@ -318,8 +312,8 @@ def test_matrix_nvidia_api_mismatch_legacy_compat_pass(dummy_providers, tmp_path
                     assert selected == 'NVIDIA_LEGACY'
 
 
-def test_matrix_nvidia_all_fail_cpu_pass(dummy_providers, tmp_path):
-    """NVIDIA all GPU fail + CPU PASS -> falls back to CPU libx265."""
+def test_matrix_nvidia_all_fail_blocks_silent_cpu_fallback(dummy_providers, tmp_path):
+    """NVIDIA all GPU fail must block silent CPU fallback and raise RuntimeError."""
     options = {
         'hw': 'NVIDIA',
         'backend': 0,
@@ -336,11 +330,8 @@ def test_matrix_nvidia_all_fail_cpu_pass(dummy_providers, tmp_path):
         mock_sub.return_value = MagicMock(returncode=0, stdout='{"format":{"duration":"5.0"},"streams":[{"codec_type":"video"}]}')
         with patch.object(video_encoder, "probe_gpu_exporter", return_value=(False, "fail", {"reason": "FAIL"})):
             with patch.object(video_encoder, "probe_legacy_encoder", side_effect=lambda enc, *a: enc == "libx265"):
-                backend_mode, exe, args, dur, selected = export_prepare.prepare_export(options, dummy_providers, str(tmp_path))
-                assert backend_mode == 'legacy'
-                idx = args.index('-c:v')
-                assert args[idx + 1] == 'libx265'
-                assert selected == 'CPU_X265'
+                with pytest.raises(RuntimeError, match="CPU"):
+                    export_prepare.prepare_export(options, dummy_providers, str(tmp_path))
 
 
 def test_forced_d3d11_fails_cleanly_without_silent_fallback(dummy_providers, tmp_path):

@@ -25,10 +25,30 @@ $ToolchainBin = $null
 
 $CMakeExe = (Get-Command cmake -ErrorAction SilentlyContinue).Source
 if (-not $CMakeExe) {
+    $PyCmake = & python -c "import cmake; print(cmake.CMAKE_BIN_DIR)" 2>$null
+    if ($PyCmake -and (Test-Path (Join-Path $PyCmake "cmake.exe"))) {
+        $CMakeExe = Join-Path $PyCmake "cmake.exe"
+    }
+}
+if (-not $CMakeExe) {
+    $VsCmake = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+    if (Test-Path $VsCmake) { $CMakeExe = $VsCmake }
+}
+if (-not $CMakeExe) {
     throw "CMake not found. Install CMake and add it to PATH."
 }
 
 $NinjaExe = (Get-Command ninja -ErrorAction SilentlyContinue).Source
+if (-not $NinjaExe) {
+    $PyScripts = & python -c "import os, sys; print(os.path.join(os.path.dirname(sys.executable), 'Scripts'))" 2>$null
+    if ($PyScripts -and (Test-Path (Join-Path $PyScripts "ninja.exe"))) {
+        $NinjaExe = Join-Path $PyScripts "ninja.exe"
+    }
+}
+if (-not $NinjaExe) {
+    $VsNinja = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
+    if (Test-Path $VsNinja) { $NinjaExe = $VsNinja }
+}
 
 # 3. Locate Compiler (MSVC or UCRT64 / MinGW)
 
@@ -41,7 +61,9 @@ if (Test-Path $VsWhere) {
         if (Test-Path $Candidate) { $VcVars = $Candidate }
     }
 }
+$KnownVcVarsX86 = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 $KnownVcVars = Join-Path $env:ProgramFiles "Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+if (-not $VcVars -and (Test-Path $KnownVcVarsX86)) { $VcVars = $KnownVcVarsX86 }
 if (-not $VcVars -and (Test-Path $KnownVcVars)) { $VcVars = $KnownVcVars }
 
 $UseMsvc = [bool]$VcVars
@@ -111,7 +133,11 @@ if (-not (Test-Path $ExePath)) {
 Write-Host "==================================================" -ForegroundColor Green
 Write-Host " SUCCESS! Built: $ExePath" -ForegroundColor Green
 Write-Host " Running capability probe test..." -ForegroundColor Cyan
-& $ExePath --probe | Out-Null
-$global:LASTEXITCODE = 0
+$ProbeOutput = & $ExePath --probe
+$ProbeExit = $LASTEXITCODE
+if ($ProbeOutput) { Write-Host $ProbeOutput }
+if ($ProbeExit -ne 0) {
+    throw "Capability probe failed with exit code $ProbeExit"
+}
 Write-Host "==================================================" -ForegroundColor Green
 exit 0

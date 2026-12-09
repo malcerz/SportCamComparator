@@ -1,11 +1,15 @@
 # SportCamComparator
 
-SportCamComparator odtwarza, synchronizuje i porównuje dwa nagrania z kamer sportowych. Obsługuje podgląd obok siebie i góra/dół, telemetrię GPMF, synchronizację audio oraz eksport z nakładkami.
+**Download:** [https://github.com/malcerz/SportCamComparator/releases/latest](https://github.com/malcerz/SportCamComparator/releases/latest)
+
+> **Wydanie 1.1.0:** obsługa Insta360 Ace Pro, poprawiona synchronizacja ISO, poprawki AMD i zgodność z istniejącymi backendami sprzętowymi.
+
+SportCamComparator odtwarza, synchronizuje i porównuje dwa nagrania z kamer sportowych. Obsługuje podgląd obok siebie i góra/dół, telemetrię GoPro GPMF, DJI i Insta360 Ace Pro, synchronizację audio oraz eksport z nakładkami.
 
 ## Funkcje
 
 - Podgląd dwóch nagrań z regulacją synchronizacji i prędkości odtwarzania.
-- Odczyt telemetrii GoPro i DJI oraz nakładki w podglądzie i eksporcie.
+- Natywny odczyt telemetrii GoPro (GPMF), DJI (Osmo Action 4/5/6) oraz Insta360 Ace Pro (binarny trailer MP4/LRV) oraz nakładki w podglądzie i eksporcie.
 - Sprzętowe ścieżki eksportu NVIDIA Modern/Legacy, AMD D3D11VA→AMF oraz Intel QSV, z eksportem CPU jako ścieżką awaryjną.
 - Eksport D3D11 Zero-Copy z obsługą P010, HLG/BT.2020, rotacji i nakładek BGRA.
 - Podgląd eksportu i dopasowanie proporcji obrazu oraz paddingu.

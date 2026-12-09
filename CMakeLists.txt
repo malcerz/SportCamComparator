@@ -22,11 +22,33 @@ find_path(FFMPEG_LIB_DIR
     PATH_SUFFIXES lib
 )
 
-find_path(FFMPEG_BIN_DIR
-    NAMES avcodec-63.dll avcodec-60.dll avcodec-59.dll
-    PATHS ${FFMPEG_ROOT_SEARCH}
-    PATH_SUFFIXES bin
-)
+set(_FFMPEG_BIN_CANDIDATES)
+foreach(_root IN LISTS FFMPEG_ROOT_SEARCH)
+    list(APPEND _FFMPEG_BIN_CANDIDATES "${_root}/bin" "${_root}")
+endforeach()
+if(FFMPEG_INCLUDE_DIR)
+    get_filename_component(_FFMPEG_INC_PARENT "${FFMPEG_INCLUDE_DIR}" DIRECTORY)
+    list(APPEND _FFMPEG_BIN_CANDIDATES "${_FFMPEG_INC_PARENT}/bin" "${_FFMPEG_INC_PARENT}")
+endif()
+if(FFMPEG_LIB_DIR)
+    get_filename_component(_FFMPEG_LIB_PARENT "${FFMPEG_LIB_DIR}" DIRECTORY)
+    list(APPEND _FFMPEG_BIN_CANDIDATES "${_FFMPEG_LIB_PARENT}/bin" "${_FFMPEG_LIB_PARENT}")
+endif()
+list(REMOVE_DUPLICATES _FFMPEG_BIN_CANDIDATES)
+
+set(FFMPEG_BIN_DIR "")
+foreach(_dir IN LISTS _FFMPEG_BIN_CANDIDATES)
+    if(EXISTS "${_dir}")
+        file(GLOB _avcodec_dlls "${_dir}/avcodec-*.dll")
+        if(_avcodec_dlls)
+            set(FFMPEG_BIN_DIR "${_dir}")
+            list(GET _avcodec_dlls 0 _first_avcodec_dll)
+            get_filename_component(_detected_avcodec_dll "${_first_avcodec_dll}" NAME)
+            message(STATUS "Detected FFmpeg runtime DLL: ${_detected_avcodec_dll} in ${FFMPEG_BIN_DIR}")
+            break()
+        endif()
+    endif()
+endforeach()
 
 if(NOT FFMPEG_INCLUDE_DIR OR NOT FFMPEG_LIB_DIR)
     message(FATAL_ERROR "FFmpeg development files not found! Checked: ${FFMPEG_ROOT_SEARCH}")

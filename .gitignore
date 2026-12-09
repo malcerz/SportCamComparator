@@ -43,4 +43,7 @@ runtime/
 
 *.cer
 *.msix
+*.zip
+SHA256SUMS.txt
 runtime/
+third_party/ffmpeg/

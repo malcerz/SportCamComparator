@@ -283,11 +283,13 @@ class GPMFTelemetry:
         if sample.dt is not None:
             dt_line = f"{self._format_datetime(sample.dt)}\n"
 
+        iso_str = str(sample.iso) if sample.iso is not None else "N/A"
+
         return (
             f"{cam_line}"
             f"{dt_line}"
             f"TIME : {sec:.3f}s\n"
-            f"ISO  : {sample.iso}\n"
+            f"ISO  : {iso_str}\n"
             f"EXP  : {exp_str}"
         )
 

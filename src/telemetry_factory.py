@@ -1,7 +1,8 @@
-"""Provider selection from native MP4 sample descriptions."""
+"""Provider selection from native MP4 sample descriptions and trailers."""
 from telemetry_mp4 import MP4Metadata, TelemetryError
 from telemetry_gpmf import GPMFTelemetry, TelemetrySample
 from telemetry_dji import DJITelemetry
+from telemetry_insta360 import Insta360Telemetry, Insta360TrailerError, has_insta360_trailer
 
 
 class NullTelemetry:
@@ -29,6 +30,15 @@ class NullTelemetry:
 def create_telemetry(filename, cancel_event=None):
     if cancel_event is not None and cancel_event.is_set():
         raise TelemetryError('Anulowano odczyt telemetrii.')
+    # Check Insta360 binary trailer before MP4Metadata, because trailing
+    # bytes at EOF can otherwise be rejected as an invalid ISO-BMFF top box.
+    if has_insta360_trailer(filename):
+        print('Telemetry: detected Insta360 trailer (native)')
+        try:
+            return Insta360Telemetry(filename, cancel_event=cancel_event)
+        except Insta360TrailerError as exc:
+            print(f'Telemetry: uszkodzony trailer Insta360 ({exc})')
+            return NullTelemetry(filename)
     metadata = MP4Metadata(filename)
     for track in metadata.tracks:
         if track.codec in (b'gpmd', b'gpmf') or ('gopro' in track.handler.lower()

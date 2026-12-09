@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$SkipBuild,
     [ValidateSet("Dev", "Store")]
@@ -16,9 +16,22 @@ Write-Host " SportCamComparator - MSIX Package Builder ($Configuration)" -Foregr
 Write-Host "==================================================" -ForegroundColor Cyan
 
 # 1. Sprawdzić narzędzia
+$WinSdkBin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+    Sort-Object { [version]$_.Name } -Descending |
+    Select-Object -First 1
+if ($WinSdkBin) {
+    $SdkX64 = Join-Path $WinSdkBin.FullName "x64"
+    if ((Test-Path $SdkX64) -and ($env:PATH -notlike "*$SdkX64*")) {
+        $env:PATH = "$SdkX64;$env:PATH"
+    }
+}
 if (-not (Get-Command "makeappx.exe" -ErrorAction SilentlyContinue)) { throw "makeappx.exe not found" }
 if (-not (Get-Command "signtool.exe" -ErrorAction SilentlyContinue)) { throw "signtool.exe not found" }
 if (-not (Get-Command "python" -ErrorAction SilentlyContinue)) { throw "python not found" }
+
+$Version = (& python -c "import sys; sys.path.insert(0, 'src'); from app_version import APP_FILE_VERSION; print(APP_FILE_VERSION)").Trim()
+if ($LASTEXITCODE -ne 0 -or -not $Version) { throw "Failed to read APP_FILE_VERSION from src/app_version.py" }
 
 # 2. Sprawdzić wymagane zależności
 if (-not (Test-Path "third_party\ffmpeg\bin\ffmpeg.exe")) { throw "FFmpeg missing in third_party" }
@@ -50,6 +63,13 @@ Copy-Item -Path "src\preview_video.qml" -Destination "$DistDir\" -Force
 if (Test-Path "LICENSE.txt") {
     Copy-Item -Path "LICENSE.txt" -Destination "$DistDir\" -Force
 }
+if (Test-Path "PRIVACY.md") {
+    Copy-Item -Path "PRIVACY.md" -Destination "$DistDir\" -Force
+}
+if (Test-Path "third_party\ffmpeg\LICENSE") {
+    New-Item -ItemType Directory -Path "$DistDir\licenses" -Force | Out-Null
+    Copy-Item -Path "third_party\ffmpeg\LICENSE" -Destination "$DistDir\licenses\FFMPEG_LICENSE.txt" -Force
+}
 
 # (hack usunięty zgodnie z żądaniem usera)
 
@@ -64,7 +84,7 @@ $mt = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Filter mt.exe
 & $mt -manifest dpi_manifest.xml -updateresource:"$DistDir\SportCamComparator.exe;#1" | Out-Null
 
 # 7. Przygotować manifest i zasoby
-Write-Host "Preparing MSIX layout..."
+Write-Host "Preparing MSIX layout (Version=$Version)..."
 $MsixLayout = "dist\msix_layout"
 if (Test-Path $MsixLayout) { Remove-Item -Recurse -Force $MsixLayout }
 New-Item -ItemType Directory -Path $MsixLayout | Out-Null
@@ -72,10 +92,15 @@ New-Item -ItemType Directory -Path $MsixLayout | Out-Null
 New-Item -ItemType Directory -Path "$MsixLayout\app" | Out-Null
 Copy-Item -Path "$DistDir\*" -Destination "$MsixLayout\app" -Recurse -Force
 Copy-Item -Path "packaging\windows\msix\AppxManifest.xml" -Destination $MsixLayout -Force
+$ManifestPath = Join-Path $MsixLayout "AppxManifest.xml"
+[xml]$ManifestXml = Get-Content -Raw -Encoding UTF8 $ManifestPath
+if ($ManifestXml.Package.Identity.Version -ne $Version) {
+    $ManifestXml.Package.Identity.Version = $Version
+    $ManifestXml.Save($ManifestPath)
+}
 Copy-Item -Path "packaging\windows\msix\Assets" -Destination $MsixLayout -Recurse -Force
 
 # 8. Utworzyć pakiet MSIX
-$Version = "1.0.0.0"
 $MsixSuffix = if ($Configuration -eq "Store") { "_Store" } else { "_Dev" }
 $MsixFile = "dist\store\SportCamComparator_${Version}_x64${MsixSuffix}.msix"
 if (-not (Test-Path "dist\store")) { New-Item -ItemType Directory -Path "dist\store" | Out-Null }

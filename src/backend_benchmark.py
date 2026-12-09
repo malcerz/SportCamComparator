@@ -57,7 +57,15 @@ class BackendSelector:
 
 
     @classmethod
-    def get_cache_key(cls, hw: str, width: int, height: int, codec: str = "hevc") -> str:
+    def get_cache_key(
+        cls,
+        hw: str,
+        width: int,
+        height: int,
+        codec: str = "hevc",
+        preset: str = "balanced",
+        ffmpeg_exe: str | None = None,
+    ) -> str:
         # Categorize resolution class
         w, h = width, height
         if w >= 3840 and h >= 2160:
@@ -68,7 +76,10 @@ class BackendSelector:
             res_class = "1920x2160"
         else:
             res_class = f"{w}x{h}"
-        return f"{hw.upper()}_{codec.lower()}_{res_class}"
+        fp = video_encoder.get_hardware_capability_fingerprint(
+            hw, ffmpeg_exe or video_encoder.resolve_legacy_ffmpeg(hw)
+        )
+        return f"{fp}_{hw.upper()}_{codec.lower()}_{preset.lower()}_{res_class}"
 
     @classmethod
     def benchmark_d3d11(cls, encoder_short: str, preset: str, width: int, height: int) -> float:
@@ -166,12 +177,15 @@ class BackendSelector:
             return "legacy", f"{hw_upper.replace(' ', '_')}_LEGACY"
 
         if not d3d11_ok and not legacy_ok:
-            print(f"[backend] Both hardware backends failed for {hw}. Falling back to CPU.")
-            return "legacy", "CPU_X265"
+            print(f"[backend] Both hardware backends failed for {hw}. Blocking silent CPU fallback.")
+            raise RuntimeError(
+                f"Wybrany koder sprzętowy {hw} jest niedostępny (D3D11 FAIL, Legacy GPU FAIL). "
+                "Eksport nie został przełączony automatycznie na CPU."
+            )
 
         # Both work! Check cache
         cache = cls._load_cache()
-        cache_key = cls.get_cache_key(hw, width, height, codec)
+        cache_key = cls.get_cache_key(hw, width, height, codec, preset, ffmpeg_exe)
 
         if not force_benchmark and cache_key in cache:
             cached_winner = cache[cache_key].get("winner")

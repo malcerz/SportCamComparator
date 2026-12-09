@@ -52,6 +52,47 @@ def compact_telemetry(provider):
     }
 
 
+def _is_10bit_stream(color_info: dict) -> bool:
+    pf = color_info.get("pix_fmt", "").lower()
+    return "10" in pf or "p010" in pf or "12" in pf
+
+
+def _is_hdr_stream(color_info: dict) -> bool:
+    trc = color_info.get("color_transfer", "").lower()
+    pri = color_info.get("color_primaries", "").lower()
+    spc = color_info.get("color_space", "").lower()
+    return trc in ("arib-std-b67", "smpte2084") or pri == "bt2020" or spc in ("bt2020nc", "bt2020c")
+
+
+def _is_full_range_stream(color_info: dict) -> bool:
+    rng = color_info.get("color_range", "").lower()
+    pf = color_info.get("pix_fmt", "").lower()
+    return rng == "pc" or pf.startswith("yuvj")
+
+
+def _sdr_conversion_filters(color_info: dict) -> list[str]:
+    """Return FFmpeg filter steps to normalize a single input stream to 8-bit SDR BT.709 TV range."""
+    trc = color_info.get("color_transfer", "").lower()
+    pri = color_info.get("color_primaries", "").lower()
+    spc = color_info.get("color_space", "").lower()
+    if trc in ("arib-std-b67", "smpte2084"):
+        return [
+            "zscale=t=linear:npl=100",
+            "format=gbrpf32le",
+            "zscale=p=bt709",
+            "tonemap=tonemap=hable:desat=0",
+            "zscale=t=bt709:m=bt709:p=bt709:r=tv",
+            "format=yuv420p",
+        ]
+    if pri == "bt2020" or spc in ("bt2020nc", "bt2020c"):
+        return ["zscale=t=bt709:m=bt709:p=bt709:r=tv", "format=yuv420p"]
+    if _is_full_range_stream(color_info):
+        return ["scale=in_color_matrix=bt709:in_range=full:out_color_matrix=bt709:out_range=tv", "format=yuv420p"]
+    if _is_10bit_stream(color_info):
+        return ["format=yuv420p"]
+    return []
+
+
 def prepare_export(options, providers, directory):
     p1, p2 = providers
     playback_speed = int(options.get('playback_speed', 1))
@@ -92,6 +133,7 @@ def prepare_export(options, providers, directory):
     video_sizes = []
     fps_values = []
     orientations = []
+    color_infos = []
     for provider in providers:
         res = subprocess.run(
             [ffprobe_exe, '-v', 'error', '-show_format', '-show_streams', '-of', 'json', provider.filename],
@@ -107,6 +149,13 @@ def prepare_export(options, providers, directory):
             raise RuntimeError(f"Brak strumienia wideo: {provider.filename}")
         orientation = inspect_orientation(video_stream)
         orientations.append(orientation)
+        color_infos.append({
+            'pix_fmt': str(video_stream.get('pix_fmt') or ''),
+            'color_space': str(video_stream.get('color_space') or ''),
+            'color_transfer': str(video_stream.get('color_transfer') or ''),
+            'color_primaries': str(video_stream.get('color_primaries') or ''),
+            'color_range': str(video_stream.get('color_range') or ''),
+        })
         print(f"[export] INPUT_ROTATE_TAG={orientation['rotate_tag']} FILE={provider.filename}")
         print(f"[export] INPUT_DISPLAYMATRIX_ROTATION={orientation['displaymatrix_rotation']} FILE={provider.filename}")
         print(f"[export] INPUT_ORIENTATION_DECISION={orientation['decision']} FILE={provider.filename}")
@@ -118,6 +167,9 @@ def prepare_export(options, providers, directory):
     offset = options['offset'] / 1000.0
     delays = max(0.0, -offset), max(0.0, offset)
     duration = max(d + t for d, t in zip(delays, durations))
+    limit_sec = float(options.get('duration_limit_seconds') or 0.0)
+    if limit_sec > 0.0:
+        duration = min(duration, limit_sec)
     effective_duration = duration / playback_speed
     output_fps = min(60.0, max(1.0, max(fps_values) if fps_values else 30.0))
     print(f"[export] PLAYBACK_SPEED={playback_speed}")
@@ -232,6 +284,13 @@ def prepare_export(options, providers, directory):
     # If D3D11 selected and verified, build GPU exporter config
     if use_d3d11 and helper_path:
         print(f"[export] EXPORT_BACKEND_SELECTED={backend_selected}")
+        if any(_is_hdr_stream(c) for c in color_infos):
+            notice = (
+                "Materiał źródłowy HDR/HLG został przekonwertowany sprzętowo do SDR (BT.709, 8-bit) "
+                "w celu spójnego połączenia obu nagrań w eksporcie D3D11."
+            )
+            options.setdefault('_export_notices', []).append(notice)
+            print(f"[export] HDR_TO_SDR_CONVERSION=D3D11_VIDEOPROCESSOR_BT709")
         cfg = dict(
             video1=str(Path(p1.filename).resolve()),
             video2=str(Path(p2.filename).resolve()),
@@ -268,13 +327,12 @@ def prepare_export(options, providers, directory):
         return 'd3d11', str(helper_path), ['--config', str(config_file)], duration, backend_selected
 
     # -------------------------------------------------------------------------
-    # 3. LEGACY HARDWARE OR CPU (Attempt 2 & Attempt 3)
+    # 3. LEGACY HARDWARE OR CPU (explicit selection only; no silent CPU fallback)
     # -------------------------------------------------------------------------
     legacy_ffmpeg_exe = resolve_legacy_ffmpeg(hw)
     name = None
 
     if hw != 'CPU':
-        # Attempt 2: Vendor Legacy Hardware Encoder
         candidate_encoder = 'hevc_' + encoder_short
         if probe_legacy_encoder(candidate_encoder, legacy_ffmpeg_exe):
             name = candidate_encoder
@@ -282,17 +340,20 @@ def prepare_export(options, providers, directory):
             print(f"[export] AUTO/Legacy: Wybrano sprzętowy koder {candidate_encoder} na {legacy_ffmpeg_exe}")
         else:
             print(f"[export] Koder {candidate_encoder} nie może wystartować na {legacy_ffmpeg_exe}.")
-
-    if not name:
-        # Attempt 3: CPU libx265 fallback
+            raise RuntimeError(
+                f"Wybrany koder sprzętowy {hw} ({candidate_encoder}) nie może wystartować. "
+                "Eksport nie został przełączony automatycznie na CPU — "
+                "jeśli chcesz kodować programowo, wybierz CPU ręcznie."
+            )
+    else:
         cpu_ffmpeg_exe = resolve_legacy_ffmpeg('CPU')
         if probe_legacy_encoder('libx265', cpu_ffmpeg_exe):
             name = 'libx265'
             legacy_ffmpeg_exe = cpu_ffmpeg_exe
             backend_selected = 'CPU_X265'
-            print(f"[export] AUTO/Legacy: Wybrano awaryjny CPU koder libx265 na {cpu_ffmpeg_exe}")
+            print(f"[export] Wybrano koder CPU libx265 na {cpu_ffmpeg_exe}")
         else:
-            raise RuntimeError("Wszystkie ścieżki eksportu zawiodły (D3D11 FAIL, Legacy GPU FAIL, CPU libx265 FAIL).")
+            raise RuntimeError("Koder programowy CPU (libx265) nie może wystartować.")
 
     print(f"[export] EXPORT_BACKEND_SELECTED={backend_selected}")
 
@@ -309,6 +370,16 @@ def prepare_export(options, providers, directory):
         ok, detail = video_encoder.probe_encoder_size(name, *target_size, legacy_ffmpeg_exe)
         if not ok:
             raise RuntimeError(f"Wybrany koder {name} nie obsługuje Podwójnego 4K ({target_size[0]}×{target_size[1]}): {detail}")
+        if not video_encoder._is_mocked_subprocess() and Path(legacy_ffmpeg_exe).is_file():
+            cap_ok, cap_detail = video_encoder.probe_encoder_capability(
+                name, target_size[0], target_size[1], legacy_ffmpeg_exe,
+                preset=encoder_preset, profile="main",
+            )
+            if not cap_ok:
+                raise RuntimeError(
+                    f"Wybrany koder {name} (profil {encoder_preset}) nie obsługuje Podwójnego 4K "
+                    f"({target_size[0]}×{target_size[1]}): {cap_detail}"
+                )
     else:
         limit = probe_encoder_limit(name, legacy_ffmpeg_exe)
         if limit is None or limit[0] < target_size[0] or limit[1] < target_size[1]:
@@ -317,6 +388,53 @@ def prepare_export(options, providers, directory):
                 f"Wybrany koder {name} nie obsługuje wymaganego płótna {target_size[0]}×{target_size[1]} "
                 f"(maksimum z szybkiego testu: {supported}). Nie zmieniono rozdzielczości."
             )
+        if not video_encoder._is_mocked_subprocess() and Path(legacy_ffmpeg_exe).is_file():
+            main_ok, main_detail = video_encoder.probe_encoder_capability(
+                name, target_size[0], target_size[1], legacy_ffmpeg_exe,
+                preset=encoder_preset, profile="main",
+            )
+            if not main_ok:
+                raise RuntimeError(
+                    f"Wybrany koder {name} (profil {encoder_preset}, HEVC Main 8-bit) nie obsługuje "
+                    f"rozdzielczości {target_size[0]}×{target_size[1]}: {main_detail}"
+                )
+
+    any_10bit = any(_is_10bit_stream(c) for c in color_infos)
+    any_hdr = any(_is_hdr_stream(c) for c in color_infos)
+    all_hdr_same = (
+        len(color_infos) == 2
+        and all(_is_hdr_stream(c) for c in color_infos)
+        and color_infos[0]['color_transfer'] == color_infos[1]['color_transfer']
+        and color_infos[0]['color_primaries'] == color_infos[1]['color_primaries']
+    )
+
+    main10_ok = False
+    if any_10bit or any_hdr:
+        if not video_encoder._is_mocked_subprocess() and Path(legacy_ffmpeg_exe).is_file():
+            main10_ok, main10_detail = video_encoder.probe_encoder_capability(
+                name, target_size[0], target_size[1], legacy_ffmpeg_exe,
+                preset=encoder_preset, profile="main10",
+            )
+            print(
+                f"[export] LEGACY_10BIT_PROBE encoder={name} size={target_size[0]}x{target_size[1]} "
+                f"preset={encoder_preset} result={'PASS' if main10_ok else 'FAIL'} detail={main10_detail}"
+            )
+
+    use_10bit_output = bool(main10_ok and (all_hdr_same or (any_10bit and not any_hdr)))
+    if any_hdr and not use_10bit_output:
+        reason = (
+            "mieszany materiał HDR/HLG + SDR"
+            if not all_hdr_same
+            else f"koder {name} nie obsługuje 10-bit HEVC Main10 ({main10_detail})"
+        )
+        notice = f"Materiał HDR/HLG został przekonwertowany do SDR (BT.709, 8-bit): {reason}."
+        options.setdefault('_export_notices', []).append(notice)
+        print(f"[export] HDR_TO_SDR_CONVERSION={reason}")
+
+    enc_profile = "main10" if use_10bit_output else "main"
+    enc_pix_fmt = ("yuv420p10le" if name == "libx265" else "p010le") if use_10bit_output else (
+        "yuv420p" if name == "libx265" else "nv12"
+    )
 
     filters = []
     for i, (provider, delay) in enumerate(zip(providers, delays)):
@@ -339,8 +457,20 @@ def prepare_export(options, providers, directory):
                 f',scale={slot_w}:{slot_h}:force_original_aspect_ratio=decrease:force_divisible_by=2'
                 f',pad={slot_w}:{slot_h}:(ow-iw)/2:(oh-ih)/2:black'
             )
+
+        pre_overlay_steps = ['setpts=PTS-STARTPTS']
+        if not use_10bit_output:
+            sdr_steps = _sdr_conversion_filters(color_infos[i])
+            if sdr_steps:
+                if not dual4k and (video_sizes[i][0] > 1920 or video_sizes[i][1] > 1080):
+                    pre_overlay_steps.append(
+                        'scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2'
+                    )
+                pre_overlay_steps.extend(sdr_steps)
+
+        pre_overlay = ','.join(pre_overlay_steps)
         filters.append(
-            f'[{i}:v]{orientation_filter}[orient_fix{i}];[orient_fix{i}]setpts=PTS-STARTPTS,{overlay},'
+            f'[{i}:v]{orientation_filter}[orient_fix{i}];[orient_fix{i}]{pre_overlay},{overlay},'
             f'tpad=start_mode=clone:start_duration={delay}:stop_mode=clone:stop_duration={duration},'
             f'trim=duration={duration}[v{i}]'
         )
@@ -367,9 +497,13 @@ def prepare_export(options, providers, directory):
     if preview_port:
         preview_width, preview_height = options.get('preview_size', (640, 360))
         preview_fps = float(options.get('preview_fps', 5.0))
-        filters.append(f"[vbase]split=2[v][preview_source];[preview_source]fps={preview_fps:g},scale={int(preview_width)}:{int(preview_height)}:force_original_aspect_ratio=decrease,format=yuvj420p[preview]")
+        filters.append(
+            f"[vbase]split=2[v_enc][preview_source];"
+            f"[v_enc]format={enc_pix_fmt}[v];"
+            f"[preview_source]fps={preview_fps:g},scale={int(preview_width)}:{int(preview_height)}:force_original_aspect_ratio=decrease,format=yuvj420p[preview]"
+        )
     else:
-        filters.append("[vbase]null[v]")
+        filters.append(f"[vbase]format={enc_pix_fmt}[v]")
 
     selected_audio = [
         i for i in range(2)
@@ -388,21 +522,37 @@ def prepare_export(options, providers, directory):
             f',atrim=duration={effective_duration:g}[a]'
         )
 
-    args = ['-y', '-noautorotate', '-i', p1.filename, '-noautorotate', '-i', p2.filename, '-filter_complex', ';'.join(filters), '-map', '[v]']
+    args = ['-y']
+    for path, orient in zip((str(p1.filename), str(p2.filename)), orientations):
+        args += ['-noautorotate']
+        if orient['normalized'] and orient['correction']:
+            args += ['-display_rotation:v:0', '0']
+        args += ['-i', path]
+    args += ['-filter_complex', ';'.join(filters), '-map', '[v]']
     if selected_audio:
         args += ['-map', '[a]', '-c:a', 'aac']
     args += ['-c:v', name]
     if name == 'libx265':
         x265_preset = {'speed': 'veryfast', 'balanced': 'medium', 'quality': 'slow'}.get(encoder_preset, 'medium')
-        args += ['-preset', x265_preset]
+        args += ['-preset', x265_preset, '-profile:v', enc_profile]
     elif 'amf' in name:
-        args += ['-quality', encoder_preset]
+        args += ['-usage', 'transcoding', '-quality', encoder_preset, '-profile:v', enc_profile]
+        if use_10bit_output:
+            args += ['-bitdepth', '10']
     elif 'nvenc' in name:
         nv_preset = {'speed': 'p2', 'balanced': 'p4', 'quality': 'p6'}.get(encoder_preset, 'p4')
-        args += ['-preset', nv_preset]
+        args += ['-preset', nv_preset, '-profile:v', enc_profile]
     elif 'qsv' in name:
         qsv_preset = {'speed': 'faster', 'balanced': 'medium', 'quality': 'slow'}.get(encoder_preset, 'medium')
-        args += ['-preset', qsv_preset]
+        args += ['-preset', qsv_preset, '-profile:v', enc_profile]
+
+    if use_10bit_output:
+        trc = color_infos[0].get('color_transfer') or 'arib-std-b67'
+        pri = color_infos[0].get('color_primaries') or 'bt2020'
+        spc = color_infos[0].get('color_space') or 'bt2020nc'
+        args += ['-colorspace', spc, '-color_primaries', pri, '-color_trc', trc]
+    else:
+        args += ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']
 
     if options['bitrate']:
         args += ['-b:v', f"{options['bitrate']}M"]
@@ -416,6 +566,7 @@ def prepare_export(options, providers, directory):
     args += ['-t', str(effective_duration), options['output']]
     if preview_port:
         args += ['-map', '[preview]', '-an', '-c:v', 'mjpeg', '-q:v', '18', '-fps_mode', 'passthrough',
+                 '-t', str(effective_duration),
                  '-f', 'fifo', '-queue_size', '2', '-drop_pkts_on_overflow', '1', '-fifo_format', 'mjpeg',
                  '-flush_packets', '1', f'tcp://127.0.0.1:{int(preview_port)}?tcp_nodelay=1']
 

@@ -21,3 +21,6 @@ Source code for this specific build of FFmpeg can be obtained from the distribut
 3. Other Python Packages
 Other dependencies are licensed under their respective open-source licenses (e.g., MIT, BSD, Apache 2.0).
 Please refer to the documentation of each package for specific license terms.
+
+4. Insta360 Trailer Telemetry Rules
+`src/telemetry_insta360.py` ports trailer/record decoding from SportCamHUD (`https://github.com/malcerz/SportCamHUD`, MIT License), following record layouts and timestamp rules from `AdrianEddy/telemetry-parser` (`src/insta360`, dual-licensed under MIT OR Apache-2.0).
